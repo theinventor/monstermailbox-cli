@@ -179,7 +179,7 @@ func TestNewEmailRejectsOversizeAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(maxAttachmentBytes + 1); err != nil {
+	if err := f.Truncate(8_000_000); err != nil {
 		_ = f.Close()
 		t.Fatal(err)
 	}
@@ -187,14 +187,47 @@ func TestNewEmailRejectsOversizeAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, err = runCmd(t,
+	_, captured, err := runCmd(t,
 		[]string{"new-email", "--to", "x@y.com", "--subject", "x", "--body", "y", "--attach", path},
 		200, `{}`)
 	if err == nil {
 		t.Fatalf("oversize attachment MUST fail")
 	}
-	if !strings.Contains(err.Error(), "exceeds size limit") {
+	if captured.hits != 0 {
+		t.Fatalf("oversize attachment made %d HTTP requests", captured.hits)
+	}
+	if !strings.Contains(err.Error(), "large.txt") || !strings.Contains(err.Error(), "10 MB") || !strings.Contains(err.Error(), "Shrink or remove") {
 		t.Errorf("error MUST explain size limit; got: %v", err)
+	}
+}
+
+func TestNewEmailRejectsCombinedEncodedAttachmentsAndBody(t *testing.T) {
+	dir := t.TempDir()
+	args := []string{"new-email", "--to", "x@y.com", "--subject", "x", "--body", "hello"}
+	for _, filename := range []string{"first.txt", "second.txt"} {
+		path := filepath.Join(dir, filename)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, 3_750_000); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--attach", path)
+	}
+
+	_, captured, err := runCmd(t, args, 202, `{}`)
+	if err == nil || !strings.Contains(err.Error(), "second.txt") || captured.hits != 0 {
+		t.Fatalf("expected local size error for the second attachment, got err=%v HTTP hits=%d", err, captured.hits)
+	}
+}
+
+func TestNewEmailSurfacesServerSizeGuidance(t *testing.T) {
+	const guidance = "Shrink or remove attachments and try again."
+	_, captured, err := runCmd(t,
+		[]string{"new-email", "--to", "x@y.com", "--subject", "x", "--body", "hello"},
+		413, `{"error":"message_too_large","message":"`+guidance+`"}`)
+	if captured.hits != 1 || err == nil || !strings.Contains(err.Error(), guidance) {
+		t.Fatalf("expected server size guidance, got err=%v HTTP hits=%d", err, captured.hits)
 	}
 }
 

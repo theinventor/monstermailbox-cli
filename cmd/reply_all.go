@@ -52,7 +52,7 @@ original already starts with "Re:".`,
 			if err != nil {
 				return err
 			}
-			attachments, err := af.resolve()
+			attachments, err := af.resolve(text, htmlBody)
 			if err != nil {
 				return err
 			}
@@ -77,6 +77,10 @@ original already starts with "Re:".`,
 				if outHTML != "" {
 					outHTML = outHTML + "\n" + quoteOriginalHTML(orig)
 				}
+			}
+
+			if err := validateOutboundSize(outText, outHTML, attachments); err != nil {
+				return err
 			}
 
 			payload := map[string]any{

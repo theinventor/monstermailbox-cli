@@ -29,6 +29,9 @@ func newSendCmd() *cobra.Command {
 				return exitcode.Wrap(exitcode.Usage,
 					fmt.Errorf("--to, --subject, and --body are all required"))
 			}
+			if err := validateOutboundSize(body, "", nil); err != nil {
+				return err
+			}
 			payload := map[string]any{
 				"to":        to,
 				"subject":   subject,

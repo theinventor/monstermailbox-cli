@@ -556,7 +556,15 @@ func passthroughJSON(w io.Writer, resp *http.Response) error {
 
 	if resp.StatusCode >= 400 {
 		hint := ""
-		if len(body) == 0 {
+		if resp.StatusCode == http.StatusRequestEntityTooLarge {
+			var rejection struct {
+				Error   string `json:"error"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(body, &rejection) == nil && rejection.Error == "message_too_large" && rejection.Message != "" {
+				hint = ": " + rejection.Message
+			}
+		} else if len(body) == 0 {
 			// Empty 4xx/5xx is almost always wrong-host or wrong-path.
 			// Surface the URL so the user can see immediately if they're
 			// hitting the marketing site, a stale dev URL, etc.

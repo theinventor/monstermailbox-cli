@@ -24,7 +24,7 @@ const (
 	Usage      = 2 // bad flags / args / missing required
 	Auth       = 3 // 401 / 403 — credentials missing or rejected
 	NotFound   = 4 // 404 — resource doesn't exist
-	Validation = 5 // 422 / 400 — input rejected by the server
+	Validation = 5 // 422 / 413 / 400 — input rejected by the server
 	Server     = 6 // 5xx — server error, retry may help
 	Network    = 7 // transport-level failure (DNS, TCP, TLS, timeout)
 	Conflict   = 8 // 409 — resource conflict (e.g. address taken)
@@ -114,7 +114,7 @@ func FromHTTPStatus(status int) int {
 		return NotFound
 	case status == http.StatusConflict:
 		return Conflict
-	case status == http.StatusBadRequest, status == http.StatusUnprocessableEntity:
+	case status == http.StatusBadRequest, status == http.StatusRequestEntityTooLarge, status == http.StatusUnprocessableEntity:
 		return Validation
 	case status >= 500:
 		return Server
