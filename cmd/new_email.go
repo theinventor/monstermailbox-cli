@@ -41,7 +41,7 @@ func newNewEmailCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			attachments, err := af.resolve()
+			attachments, err := af.resolve(text, html)
 			if err != nil {
 				return err
 			}

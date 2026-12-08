@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -15,9 +16,9 @@ import (
 )
 
 const (
-	maxAttachments                = 10
-	maxAttachmentBytes      int64 = 25 * 1024 * 1024
-	maxTotalAttachmentBytes int64 = 25 * 1024 * 1024
+	maxAttachments          = 10
+	maxOutboundMessageBytes = 10_000_000
+	maxOutboundBodyBytes    = 5_000_000
 )
 
 var blockedAttachmentExtensions = map[string]struct{}{
@@ -55,13 +56,13 @@ type attachmentSummary struct {
 }
 
 func bindAttachmentFlags(c *cobra.Command, af *attachmentFlags) {
-	c.Flags().StringArrayVar(&af.Paths, "attach", nil, "attach a local file; repeat for multiple attachments (max 10, 25 MiB each, 25 MiB total)")
+	c.Flags().StringArrayVar(&af.Paths, "attach", nil, "attach a local file (max 10 files; body and Base64 attachments must fit within 10 MB)")
 	c.Flags().StringArrayVar(&af.Paths, "attachment", nil, "alias for --attach")
 }
 
-func (af attachmentFlags) resolve() ([]outboundAttachment, error) {
-	if len(af.Paths) == 0 {
-		return nil, nil
+func (af attachmentFlags) resolve(text, html string) ([]outboundAttachment, error) {
+	if err := validateOutboundSize(text, html, nil); err != nil {
+		return nil, err
 	}
 	if len(af.Paths) > maxAttachments {
 		return nil, exitcode.Wrap(exitcode.Usage,
@@ -69,23 +70,37 @@ func (af attachmentFlags) resolve() ([]outboundAttachment, error) {
 	}
 
 	attachments := make([]outboundAttachment, 0, len(af.Paths))
-	var total int64
+	remaining := int64(maxOutboundMessageBytes - len(text) - len(html))
 	for _, path := range af.Paths {
-		attachment, err := readAttachment(path)
+		// Base64 uses four bytes for each group of three raw bytes,
+		// including a final padded group. Check the file before encoding.
+		attachment, err := readAttachment(path, remaining/4*3)
 		if err != nil {
 			return nil, err
 		}
-		total += attachment.Size
-		if total > maxTotalAttachmentBytes {
-			return nil, exitcode.Wrap(exitcode.Usage,
-				fmt.Errorf("attachments exceed total size limit of %d bytes", maxTotalAttachmentBytes))
-		}
+		remaining -= int64(len(attachment.ContentBase64))
 		attachments = append(attachments, attachment)
 	}
 	return attachments, nil
 }
 
-func readAttachment(path string) (outboundAttachment, error) {
+func validateOutboundSize(text, html string, attachments []outboundAttachment) error {
+	total := len(text) + len(html)
+	for _, attachment := range attachments {
+		total += len(attachment.ContentBase64)
+	}
+	if total > maxOutboundMessageBytes {
+		return exitcode.Wrap(exitcode.Usage,
+			fmt.Errorf("message exceeds the 10 MB size limit after attachment encoding and would be rejected; shorten the message or shrink or remove attachments"))
+	}
+	if len(text) > maxOutboundBodyBytes || len(html) > maxOutboundBodyBytes {
+		return exitcode.Wrap(exitcode.Usage,
+			fmt.Errorf("message body exceeds the 5 MB size limit and would be rejected; shorten the plain-text or HTML body"))
+	}
+	return nil
+}
+
+func readAttachment(path string, maxBytes int64) (outboundAttachment, error) {
 	filename := filepath.Base(path)
 	if err := validateAttachmentFilename(filename); err != nil {
 		return outboundAttachment{}, err
@@ -100,15 +115,30 @@ func readAttachment(path string) (outboundAttachment, error) {
 		return outboundAttachment{}, exitcode.Wrap(exitcode.Usage,
 			fmt.Errorf("attachment %s is a directory; pass a file path", filename))
 	}
-	if info.Size() > maxAttachmentBytes {
+	if !info.Mode().IsRegular() {
 		return outboundAttachment{}, exitcode.Wrap(exitcode.Usage,
-			fmt.Errorf("attachment %s exceeds size limit of %d bytes", filename, maxAttachmentBytes))
+			fmt.Errorf("attachment %s must be a regular file", filename))
+	}
+	sizeError := func() error {
+		return exitcode.Wrap(exitcode.Usage, fmt.Errorf("attachment %q is too large for this email; the server would reject messages over 10 MB after encoding. Shrink or remove the attachment and try again", filename))
+	}
+	if info.Size() > maxBytes {
+		return outboundAttachment{}, sizeError()
 	}
 
-	raw, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return outboundAttachment{}, exitcode.Wrap(exitcode.Usage,
 			fmt.Errorf("read attachment %s: %w", filename, err))
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return outboundAttachment{}, exitcode.Wrap(exitcode.Usage,
+			fmt.Errorf("read attachment %s: %w", filename, err))
+	}
+	if int64(len(raw)) > maxBytes {
+		return outboundAttachment{}, sizeError()
 	}
 
 	return outboundAttachment{

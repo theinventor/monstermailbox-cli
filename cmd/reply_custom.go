@@ -55,7 +55,7 @@ same as reply-all.`,
 			if err != nil {
 				return err
 			}
-			attachments, err := af.resolve()
+			attachments, err := af.resolve(text, htmlBody)
 			if err != nil {
 				return err
 			}
@@ -80,6 +80,10 @@ same as reply-all.`,
 				if outHTML != "" {
 					outHTML = outHTML + "\n" + quoteOriginalHTML(orig)
 				}
+			}
+
+			if err := validateOutboundSize(outText, outHTML, attachments); err != nil {
+				return err
 			}
 
 			payload := map[string]any{

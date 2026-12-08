@@ -337,7 +337,8 @@ Outbound attachment flags read local files and send them to the API as safe
 attachment objects: basename filename, detected content type, size, and base64
 content. Repeat `--attach` (or `--attachment`) for more than one file. Dry-runs
 show attachment metadata only, never bytes or local absolute paths. The CLI
-rejects more than 10 attachments, attachments over 25 MiB, totals over 25 MiB,
+rejects more than 10 attachments, emails over 10 MB including Base64-encoded
+attachments and the message body, bodies over 5 MB per format,
 blocked executable extensions, unsafe filenames, oversized files, and nested
 archive names before contacting the API.
 
